@@ -29,7 +29,6 @@ PUBLIC = [
     *install.PAYLOAD,
     ".gitattributes",
     ".gitignore",
-    ".github/workflows/test.yml",
     "pyproject.toml",
     "tests/*.py",
     "tools/make_release.py",
