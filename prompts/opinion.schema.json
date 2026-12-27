@@ -1,0 +1,64 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "agree",
+        "partly_agree",
+        "disagree"
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "counterexamples": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "assumption_gaps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "operational_risks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "simpler_alternatives": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "overlooked": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "summary",
+    "verdict",
+    "confidence",
+    "counterexamples",
+    "assumption_gaps",
+    "operational_risks",
+    "simpler_alternatives",
+    "overlooked"
+  ]
+}

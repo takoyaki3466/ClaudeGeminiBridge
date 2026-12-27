@@ -1,0 +1,17 @@
+# 実行時の生成物
+var/
+# 端末ごとの登録（許可したテスト）
+config/projects.json
+# 機密
+.env*
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.research_cache/
+
+# 公開版の出力
+dist/

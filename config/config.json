@@ -1,0 +1,28 @@
+{
+  "agy_command": null,
+  "model": null,
+  "effort": null,
+  "timeout_sec": {
+    "text": 180,
+    "image": 300,
+    "test": 600,
+    "ask": 600
+  },
+  "limits": {
+    "max_file_chars": 40000,
+    "max_prompt_bytes": 160000,
+    "max_files": 50,
+    "max_output_chars": 12000,
+    "max_copy_files": 5000,
+    "max_copy_mb": 300
+  },
+  "retry": {
+    "max_retries": 2,
+    "backoff_sec": [2, 6]
+  },
+  "image_backend": "agy",
+  "retention_days": 30,
+  "work_days": 3,
+  "parallel": 3,
+  "pass_env": []
+}
