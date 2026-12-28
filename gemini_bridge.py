@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from bridge import projects, quota, store, tasks
+from bridge import apply, progress, projects, quota, skills, store, tasks, tools
 from bridge.agy import find_agy, quick
 from bridge.commands import run_batch, run_single, show
 from bridge.config import Config, load_config
@@ -122,6 +122,29 @@ def _quota(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _status(cfg: Config, args: argparse.Namespace) -> int:
+    if args.command == "cancel":
+        views = [progress.cancel(cfg, args.job_id)]
+    else:
+        views = progress.status(cfg, args.job_id)
+    if args.json:
+        _emit({"status": "ok", "jobs": views})
+    else:
+        _print(progress.show(views))
+    stuck = args.command == "cancel" and views[0]["state"] == "running"
+    return STATUS_EXIT["error"] if stuck else 0
+
+
+def _apply(cfg: Config, args: argparse.Namespace) -> int:
+    data = apply.apply(cfg, args.job_id, args.check)
+    if args.json:
+        _emit({"status": "ok", **data})
+        return 0
+    head = "反映しました" if data["applied"] else "そのまま反映できます（まだ書いていません）"
+    _print("\n".join([f"{head}: {data['project']}", *(f"- {name}" for name in data["files"])]))
+    return 0
+
+
 def _doctor(cfg: Config) -> int:
     checks: dict[str, Any] = {"python": sys.version.split()[0], "git": shutil.which("git") is not None}
     cfg.var.mkdir(parents=True, exist_ok=True)
@@ -143,6 +166,14 @@ def _doctor(cfg: Config) -> int:
         {"path": e["path"], "tests": sorted(e["tests"]), "auto": e.get("auto") is True}
         for e in projects.load(cfg).values()
     ]
+    checks["agent_tests"] = cfg.agent_tests
+    found = skills.load(cfg, {*tools.BUILTIN, "run_tests"})
+    checks["skills"] = [
+        {"name": s.name, "tools": [t["name"] for t in s.tools], "missing": skills.missing(s)} for s in found
+    ]
+    for item in checks["skills"]:
+        if item["missing"]:
+            hints.append(f"スキル {item['name']} のファイルがありません: {item['missing']}")
     ready = bool(command) and checks.get("signed_in") is True
     _emit({"status": "ok" if ready else "config_required", "checks": checks, "hints": hints})
     return STATUS_EXIT["ok" if ready else "config_required"]
@@ -158,9 +189,10 @@ def _register(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+_TEXT_COMMANDS = ("ask", "image", "batch", "quota", "status", "cancel", "apply")
 _ITEM_KEYS = {
     "project", "files", "edit", "resume", "output", "photo", "aspect", "count", "ref", "model", "effort",
-    "timeout",
+    "timeout", "role",
 }  # fmt: skip
 
 
@@ -185,6 +217,9 @@ def _agent_parsers(sub: Any) -> None:
     )
     ask.add_argument("--edit", action="store_true", help="複製を編集させ、差分ファイルで返す")
     ask.add_argument("--continue", dest="resume", metavar="JOB_ID", help="前の依頼の続きを頼む")
+    ask.add_argument(
+        "--role", choices=skills.ROLES[1:], help="役割（使える道具と指示が変わる。fixer は --edit を兼ねる）"
+    )
     image = sub.add_parser("image", parents=[common, single], help="画像を作る")
     image.add_argument("-o", "--output", help="プロジェクト内の保存先（上書きしない）")
     image.add_argument("--photo", action="store_true", help="写実的な写真にする指示を補う")
@@ -195,6 +230,16 @@ def _agent_parsers(sub: Any) -> None:
     batch.add_argument("request", help="依頼の JSON ファイル（- で標準入力）")
     left = sub.add_parser("quota", help="利用枠の残りを見る")
     left.add_argument("--json", action="store_true")
+    state = sub.add_parser("status", help="実行中・最近のジョブの様子を見る")
+    state.add_argument("job_id", nargs="?", help="ジョブ ID（省くと最近の一覧）")
+    state.add_argument("--json", action="store_true")
+    stop = sub.add_parser("cancel", help="実行中のジョブを、子プロセスごと止める")
+    stop.add_argument("job_id")
+    stop.add_argument("--json", action="store_true")
+    put = sub.add_parser("apply", help="編集案を対象に反映する（元のファイルが変わっていなければ）")
+    put.add_argument("job_id")
+    put.add_argument("--check", action="store_true", help="確認だけで、書かない")
+    put.add_argument("--json", action="store_true")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -229,6 +274,10 @@ def main(argv: list[str] | None = None) -> int:
             return _agent(cfg, args)
         if args.command == "quota":
             return _quota(cfg, args)
+        if args.command in ("status", "cancel"):
+            return _status(cfg, args)
+        if args.command == "apply":
+            return _apply(cfg, args)
         if args.command == "doctor":
             return _doctor(cfg)
         if args.command == "register":
@@ -240,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except BridgeError as exc:
         failed = _failure(exc, None)
-        if args.command in ("ask", "image", "batch", "quota") and not args.json:
+        if args.command in _TEXT_COMMANDS and not args.json:
             _print(show(failed))
         else:
             _emit(failed)

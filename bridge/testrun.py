@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -90,10 +91,14 @@ def _check_targets(root: Path, targets: list[str], test: dict[str, Any]) -> list
     return targets
 
 
-def build_argv(root: Path, test: dict[str, Any], targets: list[str]) -> list[str]:
+def build_argv(
+    root: Path, test: dict[str, Any], targets: list[str], original: Path | None = None
+) -> list[str]:
     checked = _check_targets(root, targets, test)
     program = test["argv"][0]
     local = root / program
+    if original and not local.is_file():
+        local = original / program  # 複製に入らない .venv など
     found = str(local) if ("/" in program or "\\" in program) and local.is_file() else shutil.which(program)
     if found is None:
         raise BridgeError(
@@ -121,8 +126,9 @@ def execute(
     timeout: float,
     label: str,
     original: Path | None = None,
+    stopped: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    argv = build_argv(root, test, targets)
+    argv = build_argv(root, test, targets, original)
     cwd = resolve_inside(root, test["cwd"])
     # 複製の中では、editable install が指す元のコードより、複製のコードを先に読ませる
     python_path = _python_path(root, original) if original else {}
@@ -133,7 +139,9 @@ def execute(
         "PYTHONUTF8": "1",
         **python_path,
     }
-    proc = run_process(argv, cwd, env, timeout)
+    proc = run_process(argv, cwd, env, timeout, cancelled=stopped or job.cancelled)
+    if proc.cancelled:
+        job.check_cancel()
     log = proc.stdout + ("\n--- stderr ---\n" + proc.stderr if proc.stderr.strip() else "")
     path = job.save_text(f"{label}.log", log)
     parsed = parse_log(log, test["parser"])

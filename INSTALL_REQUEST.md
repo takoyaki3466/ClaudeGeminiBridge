@@ -13,8 +13,8 @@
 The rest is a request to Claude Code. Work from top to bottom, and stop whenever a stop condition applies. `install.py` prints JSON; its messages are in Japanese, so explain them in the user's language.
 
 ## Rules
-- Write only to the extraction folder, the destination, `~/.claude`, and the temporary folder of step 8. Never edit files in `~/.claude` by hand; always use `install.py`.
-- Always ask the user before: installing `agy` (about 320 MB), installing Python or git, using `--replace`.
+- Write only to the extraction folder, the destination, `~/.claude`, and the temporary folder of step 9. Never edit files in `~/.claude` by hand; always use `install.py`.
+- Always ask the user before: installing `agy` (about 320 MB), installing Python or git, using `--replace`, letting `agy` run tests (step 5).
 - The user signs in to Google. Never ask for, or type, passwords or verification codes.
 - Send nothing to Google except the dummy file allowed above.
 
@@ -26,14 +26,16 @@ The rest is a request to Claude Code. Work from top to bottom, and stop whenever
    - `conflict`: show the files in `plan.conflicts` and let the user choose: back up and replace (`--replace`), or cancel.
    - If `hints` says that `agy` is missing, you can still continue.
 4. **Test**: `python install.py test` (takes a few minutes; run it in the background). Continue if `status` is `ok`.
-5. **Install**: `python install.py install` (add `--replace` only if the user agreed). `bridge` in the result is the path of the bridge, written `<B>` below.
-6. **Install `agy` and sign in**: if `agy` is missing, ask first, and use only the official instructions (<https://antigravity.google/docs/install>). Have the user run `agy login` in a terminal, and wait until they are done.
-7. **Check the connection**: `python "<B>" doctor`. Continue if `status` is `ok`. If it is `config_required`, explain `hints` and go back to step 6.
-8. **Try it for real**: in a new temporary folder, create `memo.txt` with one random passphrase, and run this once. It works if the answer contains the passphrase. Delete the temporary folder afterwards.
+5. **Ask about running tests**: show this explanation as it is, and let the user choose "No (recommended)" or "Yes". For an update, `plan.agent_tests` in the result of `check` is the current setting; mention it.
+   > May `agy` (Gemini) run your registered tests? If you allow it, `agy` can check its own changes with the tests. But **code written by `agy` then runs on this PC with your permissions**. The rules cannot stop that code from reading or writing files outside the copy, or from using the network. Only the test commands you registered can be started, but `agy` can change the code that the tests load. You can change this later.
+6. **Install**: `python install.py install --agent-tests off` (use `on` only if the user said yes; add `--replace` only if the user agreed). `bridge` in the result is the path of the bridge, written `<B>` below.
+7. **Install `agy` and sign in**: if `agy` is missing, ask first, and use only the official instructions (<https://antigravity.google/docs/install>). Have the user run `agy login` in a terminal, and wait until they are done.
+8. **Check the connection**: `python "<B>" doctor`. Continue if `status` is `ok`. If it is `config_required`, explain `hints` and go back to step 7.
+9. **Try it for real**: in a new temporary folder, create `memo.txt` with one random passphrase, and run this once. It works if the answer contains the passphrase. Delete the temporary folder afterwards.
    ```
    python "<B>" ask "Answer only with the passphrase written in memo.txt" -p "<temporary folder>" -f memo.txt --asked --timeout 300
    ```
-9. **Report**: tell the user in the chat, using the template below.
+10. **Report**: tell the user in the chat, using the template below.
 
 ## Stop conditions
 - The files you reviewed write or connect to something not described here
@@ -51,6 +53,7 @@ The installation is finished.
 - Tests: <passed> passed / <skipped> skipped
 - Added to ~/.claude: <list in "write">
 - Backups: <list in "backup", or "none">
+- Tests run by agy: <allowed / not allowed> (to change it, set agent_tests in <dest>/config/local.json to true / false)
 - Connection: signed in; real check <succeeded / failed, and why>
 
 How to use: in a new session, "/gemini find the weak points of this design". To register a project: /init_cooperation_gemini.

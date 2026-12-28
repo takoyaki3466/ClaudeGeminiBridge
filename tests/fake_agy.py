@@ -92,6 +92,37 @@ if MODE == "edit":  # FAKE_AGY_EDIT: {名前: 新しい内容。null なら消�
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(text.encode("utf-8"))
     finish(response="編集しました")
+if MODE == "tools":  # FAKE_AGY_CALLS: [[道具の名前, 引数], ...]
+    config = json.loads((Path.cwd().parent / ".agents/plugins/bridge/mcp_config.json").read_text("utf-8"))
+    entry = config["mcpServers"]["tools"]
+    argv = [entry["command"], *entry["args"]]
+    server = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=Path.cwd().parent)
+    assert server.stdin and server.stdout
+
+    def rpc(ident: int, method: str, **params: Any) -> dict[str, Any]:
+        assert server.stdin and server.stdout
+        body = {"jsonrpc": "2.0", "id": ident, "method": method, "params": params}
+        server.stdin.write(json.dumps(body).encode() + b"\n")
+        server.stdin.flush()
+        while True:
+            answer: dict[str, Any] = json.loads(server.stdout.readline())
+            if answer.get("id") == ident:
+                return answer
+
+    replies: list[Any] = [
+        rpc(1, "server/discover"),
+        rpc(2, "initialize", protocolVersion="2025-11-25"),
+        rpc(3, "tools/list"),
+    ]
+    for number, (name, arguments) in enumerate(json.loads(os.environ["FAKE_AGY_CALLS"]), 4):
+        used = {"ServerName": "bridge_tools", "ToolName": name, "Arguments": arguments}
+        step = {"step_type": "tool", "tool_name": "call_mcp_tool", "tool_info": {"parameters": used}}
+        emit({"event": "step_update", "step_update": {**step, "state": "RUNNING"}})
+        replies.append(rpc(number, "tools/call", name=name, arguments=arguments))
+        emit({"event": "step_update", "step_update": {**step, "state": "DONE"}})
+    server.stdin.close()
+    server.wait(20)
+    finish(response=json.dumps(replies, ensure_ascii=False))
 if MODE in ("read", "read_denied", "read_hang"):
     tool(os.environ["FAKE_AGY_PATH"], "ERROR" if MODE == "read_denied" else "DONE")
     if MODE == "read_hang":

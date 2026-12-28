@@ -43,14 +43,28 @@ def test_ask_shows_only_a_clean_copy(bridge: Bridge) -> None:
 
 
 def test_rules_deny_everything_outside(bridge: Bridge) -> None:
+    (bridge.tmp / "mcp" / "other-server").mkdir(parents=True)  # 利用者が agy に入れたサーバーの控え
     bridge.write("a.py", "x\n")
     bridge.ask()
     copy = tree(bridge)
     settings = bridge.calls()[0]["settings"]
     allow, deny = settings["permissions"]["allow"], settings["permissions"]["deny"]
-    assert settings["agentMode"] == "" and allow == [f"read_file({copy})"]
-    assert {"command(*)", "read_url(*)", "execute_url(*)", "mcp(*)", "write_file(*)"} <= set(deny)
-    for path in (copy.parent / "a", bridge.repo, bridge.tmp / "config.json"):
+    guides = copy.parent / ".agents" / "skills"
+    names = ("find_files", "search_text", "check_code")
+    mine = [f"mcp(bridge_tools/{n})" for n in names]
+    assert settings["agentMode"] == "" and allow == [f"read_file({p})" for p in (copy, guides)] + mine
+    assert {"command(*)", "read_url(*)", "execute_url(*)", "write_file(*)"} <= set(deny)
+    # 許可より拒否が優先されるので、専用ツールまで止める mcp(*) は入れない
+    assert "mcp(*)" not in deny and "mcp(other-server/*)" in deny
+    assert f"read_file({guides.parent})" not in deny and f"write_file({guides.parent})" in deny
+    assert f"read_file({guides.parent / 'plugins'})" in deny
+    for path in (
+        copy.parent / "a",
+        copy.parent / "test",
+        copy.parent / "mirror",
+        bridge.repo,
+        bridge.tmp / "config.json",
+    ):
         assert f"read_file({path})" in deny and f"write_file({path})" in deny
     denied = [d[10:-1] for d in deny if d.startswith("read_file(")]
     links = [os.path.realpath(d) for d in denied if Path(d).is_junction() or Path(d).is_symlink()]

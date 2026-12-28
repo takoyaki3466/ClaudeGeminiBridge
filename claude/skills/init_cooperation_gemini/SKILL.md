@@ -12,7 +12,7 @@ disable-model-invocation: true
 1. 確認：`python "<B>" doctor` と `python "<B>" register --list`。`config_required` なら `hints` を伝える（登録は続けてよい）。すでに登録があれば、内容を見せて更新かを確かめる（登録は上書きになるので、残すテストも含めて書く）。
 2. テストの候補を設定ファイルから探す（読むだけ。実行しない）：`pyproject.toml`・`pytest.ini`・`package.json` の scripts・`go.mod`・`gradlew` など。
 3. AskUserQuestion で、次を聞く。
-   - **許可するテスト**（multiSelect。候補の `argv` をそのまま見せる。「テストは登録しない」も入れる）。登録したコマンドは、このリポジトリのコードを実行できることを書く。
+   - **許可するテスト**（multiSelect。候補の `argv` をそのまま見せる。「テストは登録しない」も入れる）。登録したコマンドは、このリポジトリのコードを実行できることを書く。`doctor` の `agent_tests` が `true` なら、`agy` も自分の編集を確かめるためにこのテストを動かせること（`agy` が書いたコードが利用者の権限で動き、複製の外の読み書きや通信は防げないこと）も書く。
    - **自動利用（`auto`）を許可するか**（「許可しない（推奨）」を先頭に置く）。許可すると、ユーザーが頼まなくても Claude の判断で `ask`・`image`・`batch` を使い、このプロジェクトのファイルの内容が Google に送信されることを書く。
    - **`AGENTS.md` に1行追記するか**（追記する行を preview で見せる。`AGENTS.md` がなければ聞かない）。
 4. 登録の JSON をスクラッチパッドに書き、`python "<B>" register --request "<file>"` を実行する：

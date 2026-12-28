@@ -1,0 +1,28 @@
+{
+  "skills": [
+    {
+      "name": "word_count",
+      "description": "文章の行数・文字数を数える（登録の見本）",
+      "guide": null,
+      "roles": ["general", "explorer", "checker"],
+      "tools": [
+        {
+          "name": "word_count",
+          "description": "テキストファイルの行数と文字数を返す",
+          "argv": ["{python}", "-c", "import sys,pathlib; t=pathlib.Path(sys.argv[1]).read_text('utf-8'); print(len(t.splitlines()), len(t))", "{file}"],
+          "params": {
+            "file": {
+              "type": "path",
+              "kind": "file",
+              "suffixes": [".txt", ".md"],
+              "required": true,
+              "description": "数えるファイル"
+            }
+          },
+          "timeout_sec": 30,
+          "max_output_chars": 2000
+        }
+      ]
+    }
+  ]
+}

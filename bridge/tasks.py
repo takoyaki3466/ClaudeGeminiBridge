@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -12,6 +13,7 @@ from . import agent, images, projects, testrun
 from .agy import BACKEND, AgyResult, ask, find_agy
 from .config import ROOT, Config
 from .context import Context, add_diff, add_files, clip, clip_bytes
+from .progress import Progress
 from .schema import BridgeError, Request, RequestError
 from .security import (
     block_recursion,
@@ -375,6 +377,8 @@ def _execute(
     try:
         if guard:
             before = snapshot(root, cfg.var)
+        job.progress = Progress(job.dir, job.id, task, str(root))
+        print(f"[gemini_bridge] {task} を開始しました（ジョブ {job.id}）", file=sys.stderr, flush=True)
         work(job, root, out)
     except BridgeError as exc:
         out.status, out.error = exc.status, exc.as_dict()
@@ -413,6 +417,8 @@ def _execute(
     }
     job.save_json("response.json", full)
     append_history(cfg, full, str(root))
+    if job.progress:
+        job.progress.finish(out.status)
     limited = _limit(out, max_chars or cfg.limits["max_output_chars"])
     response: dict[str, Any] = mask_tree({**full, **limited, "warnings": out.warnings})  # type: ignore[assignment]
     if bad_request is not None:

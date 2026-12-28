@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import Config
-from .schema import RequestError, is_job_id
+from .progress import CANCEL, Progress
+from .schema import BridgeError, RequestError, is_job_id
 from .security import mask, mask_tree
 
 _SAVE_MARGIN_SEC = 60
@@ -35,6 +36,23 @@ class Job:
         self.artifacts: list[str] = []
         self.uses: list[dict[str, Any]] = []  # agy が使えた道具の引数（失敗した回も残す）
         self.conversations: list[str] = []
+        self.progress: Progress | None = None
+
+    @classmethod
+    def reopen(cls, cfg: Config, job_id: str) -> Job:
+        """別のプロセス（専用ツールのサーバー）から、実行中のジョブに記録する。"""
+        job = cls.__new__(cls)
+        job.cfg, job.id, job.dir = cfg, job_id, cfg.var / "jobs" / job_id
+        job.agy_cwd = job.dir / "work"
+        job.artifacts, job.uses, job.conversations, job.progress = [], [], [], None
+        return job
+
+    def cancelled(self) -> bool:
+        return (self.dir / CANCEL).exists()
+
+    def check_cancel(self) -> None:
+        if self.cancelled():
+            raise BridgeError("cancelled", "頼まれたので、途中で中断しました")
 
     def save_text(self, name: str, text: str) -> Path:
         path = self.dir / name

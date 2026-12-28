@@ -15,7 +15,7 @@ from .security import resolve_project
 
 _COMMON = {"kind", "prompt", "project", "model", "effort", "timeout"}
 _KEYS = {
-    "ask": _COMMON | {"files", "edit", "resume"},
+    "ask": _COMMON | {"files", "edit", "resume", "role"},
     "image": _COMMON | {"output", "photo", "aspect", "count", "ref"},
 }
 _MAX_BATCH = 20
@@ -49,11 +49,11 @@ def run_single(cfg: Config, raw: Any, asked: bool) -> dict[str, Any]:
         return tasks.run(cfg, parse_request({**request, "task": "image"}))
     # 型の検証は従来のリクエストと同じものを使う
     checked = parse_request({**request, "task": "delegate", "inputs": {"files": item.get("files", [])}})
-    edit, resume = item.get("edit", False), item.get("resume")
-    if not isinstance(edit, bool) or not (resume is None or isinstance(resume, str)):
-        raise RequestError("edit は真偽値、resume はジョブ ID の文字列にしてください")
+    edit, resume, role = item.get("edit", False), item.get("resume"), item.get("role")
+    if not isinstance(edit, bool) or not all(v is None or isinstance(v, str) for v in (resume, role)):
+        raise RequestError("edit は真偽値、resume と role は文字列にしてください")
     options = checked.options
-    ask = AskRequest(checked.prompt, checked.inputs.files, edit, resume, options.model, options.effort)
+    ask = AskRequest(checked.prompt, checked.inputs.files, edit, resume, options.model, options.effort, role)
     return tasks.run_ask(cfg, project, ask, options.timeout_sec)
 
 
@@ -123,6 +123,8 @@ def show(response: dict[str, Any]) -> str:
     if data.get("patch_file"):
         state = "そのまま適用できます" if data["patch_applies"] else "そのままでは適用できません"
         lines.append(f"差分: {data['patch_file']}（{state}）")
+        lines.append(f"反映する: apply {response['job_id']}（確認だけなら --check）")
+    lines += [f"成果物: {name}" for name in data.get("outputs", [])]
     for image in data.get("images", []):
         lines.append(f"画像: {image.get('saved_to') or image['path']}（{image['width']}x{image['height']}）")
     lines += [f"警告: {w}" for w in response.get("warnings") or []]

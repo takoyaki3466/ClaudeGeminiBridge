@@ -37,8 +37,10 @@ class Config:
     work_days: int = 3
     parallel: int = 3
     pass_env: list[str] = field(default_factory=list)
+    agent_tests: bool = False  # agy に登録済みのテストを実行させるか（config/local.json で決める）
     var: Path = ROOT / "var"
     projects_file: Path = ROOT / "config" / "projects.json"
+    skills_file: Path = ROOT / "config" / "skills.json"
     brain: Path = field(default_factory=lambda: Path.home() / ".gemini" / "antigravity-cli" / "brain")
 
 
@@ -61,11 +63,28 @@ def load_config(path: Path | None = None) -> Config:
         cfg.work_days = int(raw.get("work_days", 3))
         cfg.parallel = max(1, min(8, int(raw.get("parallel", 3))))
         cfg.pass_env = [str(v) for v in raw.get("pass_env", [])]
-        for key in ("var", "projects_file", "brain"):
+        cfg.skills_file = path.with_name("skills.json")
+        for key in ("var", "projects_file", "skills_file", "brain"):
             if key in raw:
                 setattr(cfg, key, Path(raw[key]))
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         raise BridgeError(
             "bad_config", f"設定ファイルを読めません（{path}）: {exc}", "config_required"
         ) from exc
+    _load_local(cfg, path.with_name("local.json"))
     return cfg
+
+
+def _load_local(cfg: Config, path: Path) -> None:
+    """端末ごとの設定（git 管理外）。"""
+    if not path.is_file():
+        return
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(raw, dict) or not isinstance(raw.get("agent_tests", False), bool):
+            raise ValueError("agent_tests は true か false にしてください")
+    except (OSError, ValueError) as exc:
+        raise BridgeError(
+            "bad_config", f"設定ファイルを読めません（{path}）: {exc}", "config_required"
+        ) from exc
+    cfg.agent_tests = raw.get("agent_tests", False)

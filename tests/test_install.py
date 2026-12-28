@@ -322,3 +322,29 @@ def test_installed_copy_works_and_removes_itself(home: Home, tmp_path: Path) -> 
     assert doctor["checks"]["signed_in"] is True
     assert run("install.py", "uninstall")["left_in_dest"] == []
     assert home.tree() == {}
+
+
+def test_agent_tests_setting(home: Home) -> None:
+    local = home.dest / "config/local.json"
+    assert home.cli("install")[1]["agent_tests"] is False and not local.exists()
+    assert home.cli("install", "--agent-tests", "on")[1]["agent_tests"] is True
+    assert json.loads(local.read_text("utf-8")) == {"agent_tests": True}
+    code, data = home.cli("install")  # 更新では、今の設定を保つ
+    assert (code, data["agent_tests"], local.exists()) == (0, True, True)
+    assert home.cli("check")[1]["plan"]["agent_tests"] is True
+    assert home.cli("install", "--agent-tests", "off")[1]["agent_tests"] is False
+    assert json.loads(local.read_text("utf-8")) == {"agent_tests": False}
+    assert home.cli("uninstall")[1]["left_in_dest"] == [] and not home.dest.exists()
+
+
+def test_own_local_settings_and_skills_are_kept(home: Home) -> None:
+    home.cli("install")
+    local, skills = home.dest / "config/local.json", home.dest / "config/skills.json"
+    home.put(local, b'{"note": 1}')
+    home.put(skills, b'{"skills": []}')
+    home.cli("install", "--agent-tests", "on")
+    assert json.loads(local.read_text("utf-8")) == {"note": 1, "agent_tests": True}
+    assert home.cli("uninstall")[1]["left_in_dest"] == ["config/"]
+    assert local.is_file() and skills.is_file()
+    home.put(local, b"{")
+    assert home.cli("install")[1]["code"] == "bad_config"

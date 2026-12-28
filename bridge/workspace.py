@@ -5,6 +5,7 @@ var/work/<ID>/ の中は、a = 元の内容（agy には見せない）、b = ag
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -28,9 +29,11 @@ AGENT_DIRS = {
     ".antigravity", ".antigravity-plugin", ".claude-plugin",
 }  # fmt: skip
 AGENT_FILES = {".mcp.json", "mcp.json", "mcp_config.json", "hooks.json", "sidecar.json"}
-_DENY_ALWAYS = ["command(*)", "execute_url(*)", "read_url(*)", "mcp(*)"]
+_DENY_ALWAYS = ["command(*)", "execute_url(*)", "read_url(*)"]
 _PATH_KEY = re.compile(r"(?i)path|file|dir|folder|uri|cwd|root")
 _LOCK_STALE_SEC = 2 * 3600
+OUT = "_out"  # 専用ツールが作ったものの置き場所（差分には入れない）
+SCRATCH = ("mirror", "test", "tmp")  # 専用ツールの作業場所（agy には見せない）
 
 
 @dataclass
@@ -47,8 +50,13 @@ class Workspace:
     def tree(self) -> Path:
         return self.base / "b"
 
+    @property
+    def guides(self) -> Path:
+        """agy に読ませる手順書。複製の外にあるので、agy は書けない。"""
+        return self.base / ".agents" / "skills"
 
-def _is_agent_config(rel: Path) -> bool:
+
+def is_agent_config(rel: Path) -> bool:
     parts = [p.lower() for p in rel.parts]
     return any(p in AGENT_DIRS for p in parts[:-1]) or parts[-1] in AGENT_FILES or parts[-1] in AGENT_DIRS
 
@@ -61,7 +69,7 @@ def _select(cfg: Config, root: Path, wanted: list[str], warnings: list[str]) -> 
         if not real.is_file():
             raise RequestError(f"-f にはファイルを指定してください（フォルダは不可）: {raw}")
         first.append(real)
-    counts = {"機密の可能性": 0, "agy の設定": 0, "リンク・入れ子のリポジトリ": 0}
+    counts = {"機密の可能性": 0, "agy の設定": 0, "リンク・入れ子のリポジトリ": 0, f"予約名 {OUT}": 0}
     sized: list[tuple[int, int, Path]] = []
     seen: set[Path] = set()
     for order, path in enumerate([*first, *list_files(root, cfg.var)]):
@@ -74,8 +82,11 @@ def _select(cfg: Config, root: Path, wanted: list[str], warnings: list[str]) -> 
             if order < len(first):
                 warnings.append(f"機密の可能性があるため見せていません: {rel.as_posix()}")
             continue
-        if _is_agent_config(rel):
+        if is_agent_config(rel):
             counts["agy の設定"] += 1
+            continue
+        if len(rel.parts) > 1 and rel.parts[0].lower() == OUT:
+            counts[f"予約名 {OUT}"] += 1
             continue
         if order >= len(first) and any(p in SKIP_DIRS for p in rel.parts[:-1]):
             continue
@@ -118,7 +129,7 @@ def _masked_bytes(data: bytes) -> bytes:
     return data if masked == text else masked.encode(codec, "replace")
 
 
-def _read(path: Path) -> bytes | None:
+def read(path: Path) -> bytes | None:
     try:
         return path.read_bytes() if path.is_file() else None
     except OSError:
@@ -131,7 +142,9 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def _files(root: Path) -> Iterator[Path]:
-    for base, _, names in os.walk(root):
+    for base, dirs, names in os.walk(root):
+        if Path(base) == root:
+            dirs[:] = [d for d in dirs if d.lower() != OUT]
         for name in names:
             yield (Path(base) / name).relative_to(root)
 
@@ -163,20 +176,26 @@ def prepare(cfg: Config, root: Path, base: Path, wanted: list[str]) -> Workspace
     _drop_agent_config(space)
     chosen = set(_select(cfg, root, wanted, space.warnings))
     diverged: list[str] = []
+    known, raw = load_raw(space), {}
     for rel in sorted({*chosen, *_files(space.original), *_files(space.tree)}):
-        source = _read(root / rel) if rel in chosen else None
+        source = read(root / rel) if rel in chosen else None
         fresh = None if source is None else _masked_bytes(source)
-        old, current = _read(space.original / rel), _read(space.tree / rel)
+        old, current = read(space.original / rel), read(space.tree / rel)
         if current != old and current != fresh:
             space.kept.append(rel.as_posix())  # 差分の基準も、agy が見た版のまま残す
             if fresh != old:
                 diverged.append(rel.as_posix())
+            if rel.as_posix() in known:
+                raw[rel.as_posix()] = known[rel.as_posix()]
             continue
+        if source is not None:
+            raw[rel.as_posix()] = hashlib.sha256(source).hexdigest()
         for target, now in ((space.original / rel, old), (space.tree / rel, current)):
             if fresh is None:
                 target.unlink(missing_ok=True)
             elif now != fresh:
                 _write(target, fresh)
+    (base / "raw.json").write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
     if space.kept:
         space.warnings.append("agy が編集済みのため、前の内容を残したファイル: " + _names(space.kept))
     if diverged:
@@ -186,13 +205,29 @@ def prepare(cfg: Config, root: Path, base: Path, wanted: list[str]) -> Workspace
     return space
 
 
+def load_raw(space: Workspace) -> dict[str, str]:
+    """複製したときの、元のファイル（伏せる前）の目印。"""
+    try:
+        data = json.loads((space.base / "raw.json").read_text(encoding="utf-8"))
+        return {str(k): str(v) for k, v in data.items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 def _names(names: list[str]) -> str:
     more = f" ほか {len(names) - 10} 件" if len(names) > 10 else ""
     return "、".join(names[:10]) + more
 
 
-def rules(tree: Path, edit: bool) -> dict[str, Any]:
-    """複製だけを許す規則。複製から先祖をたどり、各階層の兄弟とほかのドライブをすべて拒む。"""
+def rules(
+    tree: Path, edit: bool, mcp: list[str] | None = None, others: list[str] | None = None
+) -> dict[str, Any]:
+    """複製だけを許す規則。複製から先祖をたどり、各階層の兄弟とほかのドライブをすべて拒む。
+
+    mcp は許す専用ツール（サーバー/ツール）、others は拒むほかの MCP サーバー。許可より拒否が
+    優先されるので、専用ツールを使うときは mcp(*) を拒否に入れない（書かれていないものは、
+    非対話の実行では agy が自動で拒む）。
+    """
     tree = tree.resolve(strict=True)
     outside: list[str] = []
     here = tree
@@ -213,8 +248,20 @@ def rules(tree: Path, edit: bool) -> dict[str, Any]:
             for letter in string.ascii_uppercase
             if letter != tree.drive[:1].upper() and Path(f"{letter}:\\").exists()
         ]
-    deny = [f"{action}({path})" for path in outside for action in ("read_file", "write_file")]
+    agents = tree.parent / ".agents"
+    guides = agents / "skills"
+    deny = [
+        f"{action}({path})"
+        for path in outside
+        for action in ("read_file", "write_file")
+        if not (mcp and action == "read_file" and Path(path) == agents)
+    ]
     allow = [f"read_file({tree})"]
+    if mcp:
+        deny += [f"read_file({agents / 'plugins'})", *(f"mcp({name}/*)" for name in others or [])]
+        allow += [f"read_file({guides})", *(f"mcp({name})" for name in mcp)]
+    else:
+        deny.append("mcp(*)")
     if edit:
         allow.append(f"write_file({tree})")
         deny += [f"write_file({tree / name})" for name in sorted(AGENT_DIRS | AGENT_FILES)]
@@ -257,7 +304,7 @@ def outside_paths(tree: Path, own: list[Path], uses: list[dict[str, Any]]) -> li
 
 def edited(space: Workspace) -> list[str]:
     names = {*_files(space.original), *_files(space.tree)}
-    return sorted(r.as_posix() for r in names if _read(space.original / r) != _read(space.tree / r))
+    return sorted(r.as_posix() for r in names if read(space.original / r) != read(space.tree / r))
 
 
 def make_patch(space: Workspace) -> bytes:
@@ -307,22 +354,22 @@ def acquire(base: Path) -> Path:
     return lock
 
 
-def save_session(base: Path, conversation: str, project: Path, files: list[str]) -> None:
-    data = {"conversation": conversation, "project": str(project), "files": files}
+def save_session(base: Path, conversation: str, project: Path, files: list[str], role: str) -> None:
+    data = {"conversation": conversation, "project": str(project), "files": files, "role": role}
     (base / "session.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
-def load_session(base: Path, project: Path) -> tuple[str, list[str]]:
-    """会話 ID と、これまでに -f で見せたファイル。"""
+def load_session(base: Path, project: Path) -> tuple[str, list[str], str | None]:
+    """会話 ID・これまでに -f で見せたファイル・役割。"""
     try:
         data = json.loads((base / "session.json").read_text(encoding="utf-8"))
         conversation, owner = str(data["conversation"]), str(data["project"])
-        files = [str(f) for f in data.get("files", [])]
+        files, role = [str(f) for f in data.get("files", [])], data.get("role")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise RequestError("続ける会話の記録がありません。新しく依頼してください", "not_found") from exc
     if Path(owner) != project:
         raise RequestError(f"この会話は別のプロジェクトのものです: {owner}", "wrong_project")
-    return conversation, files
+    return conversation, files, role
 
 
 def prune(cfg: Config, keep: Path) -> None:

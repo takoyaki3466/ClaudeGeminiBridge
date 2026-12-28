@@ -2,6 +2,10 @@
 var/
 # 端末ごとの登録（許可したテスト）
 config/projects.json
+# 端末ごとの設定と、登録したスキル
+config/local.json
+config/skills.json
+config/skills/
 # 機密
 .env*
 # Python

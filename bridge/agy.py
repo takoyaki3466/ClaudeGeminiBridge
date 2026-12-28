@@ -15,6 +15,7 @@ from typing import Any
 
 from .config import Config
 from .process import ProcResult, run_process
+from .progress import describe
 from .schema import BridgeError, check_schema
 from .security import child_env
 from .store import Job
@@ -81,7 +82,7 @@ def parse_stream(stdout: str) -> tuple[dict[str, Any] | None, list[str], list[st
         if isinstance(step, dict):
             reason = str(((step.get("tool_info") or {}).get("error") or {}).get("message", ""))
             if step.get("state") == "ERROR" and "does not exist" not in reason:
-                failed.append(str(step.get("tool_name") or step.get("step_type")))
+                failed.append(describe(step).split(":", 1)[0])
             for sub in (step.get("subagent_info") or {}).get("subagents", []):
                 if isinstance(sub.get("conversation_id"), str):
                     ids.append(sub["conversation_id"])
@@ -212,15 +213,21 @@ def ask(
     for attempt in range(cfg.max_retries + 1):
         left = deadline - time.monotonic()
         started = time.time()
+        watch = job.progress
         proc = run_process(
-            argv, cwd or job.agy_cwd, child_env(cfg.pass_env), left, message.encode("utf-8", "replace")
-        )
+            argv, cwd or job.agy_cwd, child_env(cfg.pass_env), left, message.encode("utf-8", "replace"),
+            cancelled=job.cancelled,
+            on_line=watch.line if watch else None,
+            on_start=watch.agy_started if watch else None,
+        )  # fmt: skip
         job.save_text(f"{label}-stdout.ndjson", proc.stdout)
         job.save_text(f"{label}-stderr.txt", proc.stderr)
         _mask_log(job, f"{label}.log")
         result, failed, ids = parse_stream(proc.stdout)
         job.conversations = list(dict.fromkeys([*job.conversations, *ids]))
         job.uses += _stream_uses(proc.stdout) + _transcript_uses(cfg, ids, started)
+        if proc.cancelled:
+            job.check_cancel()
         if proc.timed_out:
             raise BridgeError("timeout", f"agy が {timeout:.0f} 秒以内に終わりませんでした", "timeout")
         error = _failure(proc, result)
@@ -233,6 +240,7 @@ def ask(
             raise error
         warnings.append(f"一時エラーのため再試行しました（{attempt + 1} 回目）")
         time.sleep(wait)
+        job.check_cancel()
     assert result is not None  # noqa: S101  break は result があるときだけ
     out = AgyResult(str(result.get("response") or ""), warnings=warnings, conversations=ids)
     job.save_text(f"{label}-response.txt", out.response)

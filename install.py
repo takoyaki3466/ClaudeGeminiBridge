@@ -20,11 +20,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MIN_PYTHON = (3, 12)
 ROOT = Path(__file__).resolve().parent
 MANIFEST = "install-manifest.json"
 USER_CONFIG = "config/config.json"
+LOCAL_CONFIG = "config/local.json"  # 端末ごとの設定。更新では変えない
 BEGIN = "<!-- claude-gemini-bridge:begin -->"
 END = "<!-- claude-gemini-bridge:end -->"
 TEST_PACKAGES = ["pytest==9.2.0"]
@@ -44,7 +45,9 @@ PAYLOAD = [
     "bridge/*.py",
     "prompts/*.md",
     "prompts/*.json",
+    "prompts/roles/*.md",
     USER_CONFIG,
+    "config/skills.example.json",
     "docs/RULES.md",
     "claude/CLAUDE.section.md",
     "claude/agents/*.md",
@@ -251,7 +254,7 @@ def check_places(dest: Path, target: Path) -> None:
 class Plan:
     """導入ですることを、何も変えずに組み立てる。"""
 
-    def __init__(self, dest: Path) -> None:
+    def __init__(self, dest: Path, agent_tests: bool | None = None) -> None:
         self.dest = dest
         self.target = claude_dir().absolute()
         check_places(dest, self.target)
@@ -271,10 +274,30 @@ class Plan:
         self.entries: dict[str, dict[str, Any]] = {}
         for rel, path in collect(PAYLOAD).items():
             self._file(dest / rel, path.read_bytes(), keep_user=rel == USER_CONFIG)
+        self._local(agent_tests)
         for rel in CLAUDE_FILES:
             self._file(self.target / rel, self._render(rel).encode())
         self._section()
         self._stale()
+
+    def _local(self, agent_tests: bool | None) -> None:
+        """agy にテストの実行を許すかどうか。指定がなければ、今の設定のまま（なければ許さない）。"""
+        path = self.dest / LOCAL_CONFIG
+        current, old_entry = read(path), self.old_files.get(os.path.normcase(path))
+        try:
+            data = json.loads(current.decode("utf-8-sig")) if current is not None else {}
+            self.agent_tests = bool(data.get("agent_tests", False))
+        except (ValueError, AttributeError) as exc:
+            raise InstallError("bad_config", f"設定ファイルを読めません（{path}）: {exc}", 4) from exc
+        if agent_tests is None or (current is not None and agent_tests == self.agent_tests):
+            if old_entry:
+                self.entries[str(path)] = old_entry
+            return
+        self.agent_tests = agent_tests
+        new = (json.dumps({**data, "agent_tests": agent_tests}, ensure_ascii=False, indent=2) + "\n").encode()
+        self.writes[path] = new
+        if old_entry or current is None:  # 利用者が自分で作ったファイルは、削除のときに残す
+            self.entries[str(path)] = {"sha256": digest(new), "backup": None}
 
     def _render(self, rel: str) -> str:
         text = (ROOT / "claude" / rel).read_text(encoding="utf-8")
@@ -362,6 +385,7 @@ class Plan:
             "backup": [str(p) for p in self.backups],
             "keep": self.kept,
             "conflicts": self.conflicts,
+            "agent_tests": self.agent_tests,
         }
 
     def apply(self) -> None:
@@ -466,7 +490,8 @@ def cmd_check(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
 
 
 def cmd_install(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
-    plan = Plan(args.dest)
+    chosen = {"on": True, "off": False}.get(args.agent_tests)
+    plan = Plan(args.dest, chosen)
     summary = plan.summary()
     if plan.conflicts and not args.replace:
         message = (
@@ -582,6 +607,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("test", help="一時的な仮想環境でテストを動かす").set_defaults(run=cmd_test)
     install = sub.add_parser("install", parents=[place, dry], help="導入・更新する")
     install.add_argument("--replace", action="store_true", help="ぶつかるファイルを、控えを取って置き換える")
+    install.add_argument(
+        "--agent-tests", choices=("on", "off"),
+        help="agy に登録済みのテストの実行を許すか（省くと今の設定のまま。初めは off）",
+    )  # fmt: skip
     install.set_defaults(run=cmd_install)
     remove = sub.add_parser("uninstall", parents=[place, dry], help="置いたものを消し、控えを戻す")
     remove.set_defaults(run=cmd_uninstall)
